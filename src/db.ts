@@ -77,7 +77,9 @@ if (process.env.PRECOCERTO_DB_PATH) {
   if (!connectionString) {
     throw new Error("DATABASE_URL não configurada. Defina a conexão PostgreSQL do Supabase no ambiente do servidor.");
   }
-  const { Pool } = await import("pg");
+  const { Pool, types } = await import("pg");
+  // node-postgres retorna BIGINT como string; o app trabalha com epoch-ms e centavos dentro do limite seguro.
+  types.setTypeParser(20, (value: string) => Number(value));
   const pool = new Pool({
     connectionString,
     max: Number(process.env.PG_POOL_MAX || 5),
