@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseLike } from "./db.ts";
 import { newId, nowMs } from "./db.ts";
 
 /**
@@ -205,21 +205,21 @@ export interface ResultadoConcessaoTrial {
  * mesmo com compra duplicada do Kit ou conta recriada). Cria a linha em
  * `subscriptions` só se o usuário ainda não tiver nenhuma.
  */
-export function concederTrialSeElegivel(db: DatabaseSync, email: string, userId: string, now: number = nowMs()): ResultadoConcessaoTrial {
-  const jaTeveTrial = db.prepare("SELECT email FROM trial_registry WHERE email = ?").get(email);
+export async function concederTrialSeElegivel(db: DatabaseLike, email: string, userId: string, now: number = nowMs()): Promise<ResultadoConcessaoTrial> {
+  const jaTeveTrial = await db.prepare("SELECT email FROM trial_registry WHERE email = ?").get(email);
   if (jaTeveTrial) return { concedido: false, motivo: "EMAIL_JA_TEVE_TRIAL" };
 
-  const subExistente = db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(userId);
+  const subExistente = await db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(userId);
   if (subExistente) {
     // Já existe assinatura por outro motivo (ex.: concessão manual do admin
     // antes da compra). Não sobrescreve — só consome o direito ao trial
     // deste e-mail, para nunca conceder de novo no futuro.
-    db.prepare("INSERT OR IGNORE INTO trial_registry (email, first_trial_started_at) VALUES (?, ?)").run(email, now);
+    await db.prepare("INSERT OR IGNORE INTO trial_registry (email, first_trial_started_at) VALUES (?, ?)").run(email, now);
     return { concedido: false, motivo: "USUARIO_JA_TEM_ASSINATURA" };
   }
 
-  db.prepare("INSERT INTO subscriptions (user_id, status, trial_started_at, trial_ends_at) VALUES (?, 'trial', ?, ?)").run(userId, now, now + TRIAL_MS);
-  db.prepare("INSERT OR IGNORE INTO trial_registry (email, first_trial_started_at) VALUES (?, ?)").run(email, now);
+  await db.prepare("INSERT INTO subscriptions (user_id, status, trial_started_at, trial_ends_at) VALUES (?, 'trial', ?, ?)").run(userId, now, now + TRIAL_MS);
+  await db.prepare("INSERT OR IGNORE INTO trial_registry (email, first_trial_started_at) VALUES (?, ?)").run(email, now);
   return { concedido: true, motivo: "CONCEDIDO" };
 }
 
@@ -228,10 +228,10 @@ export function concederTrialSeElegivel(db: DatabaseSync, email: string, userId:
  * duas linhas). Chamada tanto pelo webhook (`purchase_approved` do Kit)
  * quanto — indiretamente, para leitura — pelo cadastro.
  */
-function registrarCompraKit(db: DatabaseSync, params: { providerOrderId: string; email: string; now: number }): void {
-  const jaExiste = db.prepare("SELECT id FROM kit_purchases WHERE provider = 'cakto' AND provider_order_id = ?").get(params.providerOrderId);
+async function registrarCompraKit(db: DatabaseLike, params: { providerOrderId: string; email: string; now: number }): Promise<void> {
+  const jaExiste = await db.prepare("SELECT id FROM kit_purchases WHERE provider = 'cakto' AND provider_order_id = ?").get(params.providerOrderId);
   if (jaExiste) return;
-  db.prepare("INSERT INTO kit_purchases (id, provider, provider_order_id, email, status, purchased_at) VALUES (?,?,?,?,?,?)").run(
+  await db.prepare("INSERT INTO kit_purchases (id, provider, provider_order_id, email, status, purchased_at) VALUES (?,?,?,?,?,?)").run(
     newId(),
     "cakto",
     params.providerOrderId,
@@ -247,16 +247,16 @@ function registrarCompraKit(db: DatabaseSync, params: { providerOrderId: string;
  * vinculadas a nenhuma conta (a compra chegou antes do cadastro) e
  * concede o trial agora, sem perder a compra.
  */
-export function vincularComprasPendentes(db: DatabaseSync, email: string, userId: string, now: number = nowMs()): ResultadoConcessaoTrial | null {
+export async function vincularComprasPendentes(db: DatabaseLike, email: string, userId: string, now: number = nowMs()): Promise<ResultadoConcessaoTrial | null> {
   const pendente = db
     .prepare("SELECT id FROM kit_purchases WHERE email = ? AND status = 'aprovada' AND claimed_user_id IS NULL ORDER BY purchased_at ASC LIMIT 1")
     .get(email) as any;
   if (!pendente) return null;
-  db.prepare("UPDATE kit_purchases SET claimed_user_id = ?, claimed_at = ? WHERE id = ?").run(userId, now, pendente.id);
+  await db.prepare("UPDATE kit_purchases SET claimed_user_id = ?, claimed_at = ? WHERE id = ?").run(userId, now, pendente.id);
   // Vincula qualquer outra compra pendente do mesmo e-mail (ex.: comprou 2x
   // antes de cadastrar), sem conceder trial extra — a concessão é única.
-  db.prepare("UPDATE kit_purchases SET claimed_user_id = ?, claimed_at = ? WHERE email = ? AND claimed_user_id IS NULL").run(userId, now, email);
-  return concederTrialSeElegivel(db, email, userId, now);
+  await db.prepare("UPDATE kit_purchases SET claimed_user_id = ?, claimed_at = ? WHERE email = ? AND claimed_user_id IS NULL").run(userId, now, email);
+  return await concederTrialSeElegivel(db, email, userId, now);
 }
 
 // ---------------------------------------------------------------------------
@@ -294,19 +294,19 @@ export type ResultadoAplicacao =
  *  - `REEMBOLSO` e `CHARGEBACK` mudam o status para "estornada", que
  *    `access.ts` já trata como bloqueio imediato (regra existente).
  */
-export function aplicarEventoCakto(db: DatabaseSync, evento: EventoNormalizado, rawBody: string): ResultadoAplicacao {
+export async function aplicarEventoCakto(db: DatabaseLike, evento: EventoNormalizado, rawBody: string): Promise<ResultadoAplicacao> {
   const now = nowMs();
 
-  const jaExiste = db.prepare("SELECT id FROM payment_events WHERE provider = 'cakto' AND provider_event_id = ?").get(evento.providerEventId);
+  const jaExiste = await db.prepare("SELECT id FROM payment_events WHERE provider = 'cakto' AND provider_event_id = ?").get(evento.providerEventId);
   if (jaExiste) return { status: "IGNORADO_DUPLICADO" };
 
   let userId: string | null = null;
   if (evento.email) {
-    const user = db.prepare("SELECT id FROM users WHERE email = ?").get(evento.email) as any;
+    const user = await db.prepare("SELECT id FROM users WHERE email = ?").get(evento.email) as any;
     userId = user ? user.id : null;
   }
 
-  db.prepare(
+  await db.prepare(
     "INSERT INTO payment_events (id, provider, provider_event_id, event_type, user_id, raw, received_at, processed) VALUES (?,?,?,?,?,?,?,1)"
   ).run(newId(), "cakto", evento.providerEventId, evento.eventoOriginal, userId, rawBody, now);
 
@@ -316,9 +316,9 @@ export function aplicarEventoCakto(db: DatabaseSync, evento: EventoNormalizado, 
   // COMPRA_APROVADA (Kit) é o único evento que faz sentido sem a conta já
   // existir — a compra normalmente vem ANTES do cadastro. Guarda e sai.
   if (evento.tipo === "COMPRA_APROVADA") {
-    registrarCompraKit(db, { providerOrderId: evento.pedidoId, email: evento.email, now });
+    await registrarCompraKit(db, { providerOrderId: evento.pedidoId, email: evento.email, now });
     if (!userId) return { status: "COMPRA_REGISTRADA_AGUARDANDO_CADASTRO" };
-    concederTrialSeElegivel(db, evento.email, userId, now);
+    await concederTrialSeElegivel(db, evento.email, userId, now);
     return { status: "APLICADO", tipo: evento.tipo, userId };
   }
 
@@ -328,9 +328,9 @@ export function aplicarEventoCakto(db: DatabaseSync, evento: EventoNormalizado, 
 
   switch (evento.tipo) {
     case "ASSINATURA_ATIVA": {
-      const sub = db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(userId);
+      const sub = await db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(userId);
       if (sub) {
-        db.prepare("UPDATE subscriptions SET status='ativa', current_period_end=?, gateway='cakto', last_event_at=? WHERE user_id=?").run(
+        await db.prepare("UPDATE subscriptions SET status='ativa', current_period_end=?, gateway='cakto', last_event_at=? WHERE user_id=?").run(
           periodoFim,
           now,
           userId
@@ -338,26 +338,26 @@ export function aplicarEventoCakto(db: DatabaseSync, evento: EventoNormalizado, 
       } else {
         // Assinatura aprovada sem trial prévio (ex.: cliente pagou direto,
         // sem passar pelo Kit). Cria a assinatura já ativa.
-        db.prepare(
+        await db.prepare(
           "INSERT INTO subscriptions (user_id, status, trial_started_at, trial_ends_at, current_period_end, gateway, last_event_at) VALUES (?, 'ativa', ?, ?, ?, 'cakto', ?)"
         ).run(userId, now, now, periodoFim, now);
-        db.prepare("INSERT OR IGNORE INTO trial_registry (email, first_trial_started_at) VALUES (?, ?)").run(evento.email, now);
+        await db.prepare("INSERT OR IGNORE INTO trial_registry (email, first_trial_started_at) VALUES (?, ?)").run(evento.email, now);
       }
       return { status: "APLICADO", tipo: evento.tipo, userId };
     }
 
     case "ASSINATURA_CANCELADA": {
-      const sub = db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(userId);
+      const sub = await db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(userId);
       if (!sub) return { status: "SEM_ASSINATURA_INICIADA" };
-      db.prepare("UPDATE subscriptions SET status='cancelada', canceled_at=?, last_event_at=? WHERE user_id=?").run(now, now, userId);
+      await db.prepare("UPDATE subscriptions SET status='cancelada', canceled_at=?, last_event_at=? WHERE user_id=?").run(now, now, userId);
       return { status: "APLICADO", tipo: evento.tipo, userId };
     }
 
     case "REEMBOLSO":
     case "CHARGEBACK": {
-      const sub = db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(userId);
+      const sub = await db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(userId);
       if (!sub) return { status: "SEM_ASSINATURA_INICIADA" };
-      db.prepare("UPDATE subscriptions SET status='estornada', last_event_at=? WHERE user_id=?").run(now, userId);
+      await db.prepare("UPDATE subscriptions SET status='estornada', last_event_at=? WHERE user_id=?").run(now, userId);
       return { status: "APLICADO", tipo: evento.tipo, userId };
     }
 
