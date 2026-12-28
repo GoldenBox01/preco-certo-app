@@ -30,8 +30,8 @@ interface SubscriptionRow {
   manual_grant_until: number | null;
 }
 
-function graceDays(): number {
-  const row = db.prepare("SELECT value FROM app_settings WHERE key = 'grace_days'").get() as any;
+async function graceDays(): Promise<number> {
+  const row = await db.prepare("SELECT value FROM app_settings WHERE key = 'grace_days'").get() as any;
   return row ? Number(row.value) : 3;
 }
 
@@ -40,15 +40,15 @@ function graceDays(): number {
  * parando na primeira condição que se aplica. Roda no backend, em toda
  * requisição a uma rota protegida — nunca confia no frontend.
  */
-export function decidirAcesso(userId: string, now: number = Date.now()): AccessDecision {
-  const user = db.prepare("SELECT account_status, email_verified FROM users WHERE id = ?").get(userId) as
+export async function decidirAcesso(userId: string, now: number = Date.now()): Promise<AccessDecision> {
+  const user = await db.prepare("SELECT account_status, email_verified FROM users WHERE id = ?").get(userId) as
     | UserRow
     | undefined;
   if (!user) return { allowed: false, reason: "ACCOUNT_CLOSED" };
   if (user.account_status !== "ativa") return { allowed: false, reason: "ACCOUNT_CLOSED" };
   if (!user.email_verified) return { allowed: false, reason: "EMAIL_NOT_VERIFIED" };
 
-  const sub = db.prepare("SELECT * FROM subscriptions WHERE user_id = ?").get(userId) as SubscriptionRow | undefined;
+  const sub = await db.prepare("SELECT * FROM subscriptions WHERE user_id = ?").get(userId) as SubscriptionRow | undefined;
   if (!sub) return { allowed: false, reason: "TRIAL_ENDED" };
 
   if (sub.admin_block) return { allowed: false, reason: "ADMIN_BLOCKED" };
@@ -61,7 +61,7 @@ export function decidirAcesso(userId: string, now: number = Date.now()): AccessD
     return { allowed: true };
   }
 
-  const grace = graceDays() * 24 * 60 * 60 * 1000;
+  const grace = (await graceDays()) * 24 * 60 * 60 * 1000;
 
   if (sub.status === "ativa") {
     if (sub.current_period_end && now <= sub.current_period_end) return { allowed: true };
