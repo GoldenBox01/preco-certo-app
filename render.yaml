@@ -14,9 +14,3 @@ services:
         value: production
       - key: DATABASE_URL
         sync: false
-      - key: PRECOCERTO_CAKTO_WEBHOOK_SECRET
-        sync: false
-      - key: PRECOCERTO_ADMIN_EMAILS
-        sync: false
-      - key: PRECOCERTO_CAKTO_CHECKOUT_URL
-        sync: false
