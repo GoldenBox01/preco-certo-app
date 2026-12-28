@@ -177,7 +177,7 @@ function isAdminEmail(email: string): boolean {
 }
 
 async function requireAdmin(req: http.IncomingMessage, res: http.ServerResponse): Promise<{ user: SessionUser } | null> {
-  const user = currentUser(req);
+  const user = await currentUser(req);
   if (!user || !isAdminEmail(user.email)) {
     html(res, layout({ title: "Não encontrado" }, "<h1>Página não encontrada</h1>"), 404);
     return null;
