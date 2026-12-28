@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: preco-certo
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: 22.6.0
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: PRECOCERTO_CAKTO_WEBHOOK_SECRET
+        sync: false
+      - key: PRECOCERTO_ADMIN_EMAILS
+        sync: false
+      - key: PRECOCERTO_CAKTO_CHECKOUT_URL
+        sync: false
