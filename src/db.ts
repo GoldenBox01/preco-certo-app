@@ -58,6 +58,16 @@ CREATE TABLE IF NOT EXISTS kit_purchases (
 CREATE TABLE IF NOT EXISTS trial_registry (email TEXT PRIMARY KEY, first_trial_started_at INTEGER NOT NULL);
 `;
 
+export function prepararSql(original: string): string {
+  let query = original.trim();
+  const ignorarDuplicados = /^INSERT\s+OR\s+IGNORE\s+INTO/i.test(query);
+  if (ignorarDuplicados) query = query.replace(/^INSERT\s+OR\s+IGNORE\s+INTO/i, "INSERT INTO");
+  let index = 0;
+  query = query.replace(/\?/g, () => `${++index}`);
+  if (ignorarDuplicados) query = query.replace(/;?$/, " ON CONFLICT DO NOTHING");
+  return query;
+}
+
 let dbInstance: any;
 
 if (process.env.PRECOCERTO_DB_PATH) {
@@ -88,16 +98,6 @@ if (process.env.PRECOCERTO_DB_PATH) {
     ssl: { rejectUnauthorized: false },
     application_name: "preco-certo",
   });
-
-  function prepararSql(original: string): string {
-    let query = original.trim();
-    const ignorarDuplicados = /^INSERT\s+OR\s+IGNORE\s+INTO/i.test(query);
-    if (ignorarDuplicados) query = query.replace(/^INSERT\s+OR\s+IGNORE\s+INTO/i, "INSERT INTO");
-    let index = 0;
-    query = query.replace(/\?/g, () => `$${++index}`);
-    if (ignorarDuplicados) query = query.replace(/;?$/, " ON CONFLICT DO NOTHING");
-    return query;
-  }
 
   dbInstance = {
     prepare(originalSql: string) {
