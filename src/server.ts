@@ -511,7 +511,7 @@ route("POST", "/redefinir-senha", async (req, res) => {
 // ---------------------------------------------------------------------------
 
 route("GET", "/bloqueado", async (req, res, params, url) => {
-  const user = currentUser(req);
+  const user = await currentUser(req);
   if (!user) return redirect(res, "/login");
   const motivo = (url.searchParams.get("motivo") || "TRIAL_ENDED") as AccessReason;
   const info = REASON_TEXTO[motivo] || REASON_TEXTO.TRIAL_ENDED;
@@ -533,7 +533,7 @@ route("GET", "/assinatura", async (req, res) => {
   const user = currentUser(req);
   if (!user) return redirect(res, "/login");
   const sub = await db.prepare("SELECT * FROM subscriptions WHERE user_id = ?").get(user.id) as any;
-  const decisao = decidirAcesso(user.id);
+  const decisao = await decidirAcesso(user.id);
 
   let statusLinha = "Sem assinatura";
   let acaoBtn = `<a class="btn" href="#">Configurar Cakto para assinar</a>`;
