@@ -248,7 +248,7 @@ async function registrarCompraKit(db: DatabaseLike, params: { providerOrderId: s
  * concede o trial agora, sem perder a compra.
  */
 export async function vincularComprasPendentes(db: DatabaseLike, email: string, userId: string, now: number = nowMs()): Promise<ResultadoConcessaoTrial | null> {
-  const pendente = db
+  const pendente = await db
     .prepare("SELECT id FROM kit_purchases WHERE email = ? AND status = 'aprovada' AND claimed_user_id IS NULL ORDER BY purchased_at ASC LIMIT 1")
     .get(email) as any;
   if (!pendente) return null;
