@@ -41,11 +41,18 @@ async function graceDays(): Promise<number> {
  * requisição a uma rota protegida — nunca confia no frontend.
  */
 export async function decidirAcesso(userId: string, now: number = Date.now()): Promise<AccessDecision> {
-  const user = await db.prepare("SELECT account_status, email_verified FROM users WHERE id = ?").get(userId) as
-    | UserRow
+  const user = await db.prepare("SELECT account_status, email_verified, email FROM users WHERE id = ?").get(userId) as
+    | (UserRow & { email: string })
     | undefined;
   if (!user) return { allowed: false, reason: "ACCOUNT_CLOSED" };
   if (user.account_status !== "ativa") return { allowed: false, reason: "ACCOUNT_CLOSED" };
+
+  // Exceção administrativa restrita a e-mails definidos no servidor.
+  // Nunca confiar em dados enviados pelo navegador e nunca criar trial fictício.
+  const adminEmails = (process.env.PRECOCERTO_ADMIN_EMAILS || "")
+    .split(",").map((email) => email.trim().toLowerCase()).filter(Boolean);
+  if (adminEmails.includes(user.email.toLowerCase())) return { allowed: true };
+
   if (!user.email_verified) return { allowed: false, reason: "EMAIL_NOT_VERIFIED" };
 
   const sub = await db.prepare("SELECT * FROM subscriptions WHERE user_id = ?").get(userId) as SubscriptionRow | undefined;
