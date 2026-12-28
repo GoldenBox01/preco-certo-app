@@ -24,11 +24,11 @@ function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-export function createSession(userId: string): string {
+export async function createSession(userId: string): Promise<string> {
   const token = randomBytes(32).toString("hex");
   const id = hashToken(token);
   const now = nowMs();
-  db.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?,?,?,?)").run(
+  await db.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?,?,?,?)").run(
     id,
     userId,
     now,
@@ -37,8 +37,8 @@ export function createSession(userId: string): string {
   return token;
 }
 
-export function destroySession(token: string): void {
-  db.prepare("DELETE FROM sessions WHERE id = ?").run(hashToken(token));
+export async function destroySession(token: string): Promise<void> {
+  await db.prepare("DELETE FROM sessions WHERE id = ?").run(hashToken(token));
 }
 
 export interface SessionUser {
@@ -48,16 +48,16 @@ export interface SessionUser {
   account_status: string;
 }
 
-export function getUserBySessionToken(token: string | undefined): SessionUser | null {
+export async function getUserBySessionToken(token: string | undefined): Promise<SessionUser | null> {
   if (!token) return null;
   const id = hashToken(token);
-  const session = db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as any;
+  const session = await db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as any;
   if (!session) return null;
   if (session.expires_at < nowMs()) {
-    db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+    await db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
     return null;
   }
-  const user = db.prepare("SELECT id, email, email_verified, account_status FROM users WHERE id = ?").get(session.user_id) as any;
+  const user = await db.prepare("SELECT id, email, email_verified, account_status FROM users WHERE id = ?").get(session.user_id) as any;
   return user ?? null;
 }
 

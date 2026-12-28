@@ -203,19 +203,19 @@ function payloadEventoDesconhecido(email: string, orderId: string) {
 // 12) Autenticação (secret) — válida, inválida, ausente
 // ---------------------------------------------------------------------------
 
-test("12) autenticação: secret correto é válido", () => {
+test("12) autenticação: secret correto é válido", async () => {
   assert.equal(verificarSecretCakto(SEGREDO, SEGREDO), "VALIDO");
 });
 
-test("12) autenticação: secret incorreto é inválido", () => {
+test("12) autenticação: secret incorreto é inválido", async () => {
   assert.equal(verificarSecretCakto("secret-errado", SEGREDO), "INVALIDO");
 });
 
-test("12) autenticação: secret ausente no payload é inválido", () => {
+test("12) autenticação: secret ausente no payload é inválido", async () => {
   assert.equal(verificarSecretCakto(undefined, SEGREDO), "INVALIDO");
 });
 
-test("13) autenticação: sem segredo configurado no servidor é sinalizado (não deve ser tratado como válido silenciosamente)", () => {
+test("13) autenticação: sem segredo configurado no servidor é sinalizado (não deve ser tratado como válido silenciosamente)", async () => {
   assert.equal(verificarSecretCakto(SEGREDO, undefined), "SEM_SEGREDO_CONFIGURADO");
 });
 
@@ -223,7 +223,7 @@ test("13) autenticação: sem segredo configurado no servidor é sinalizado (nã
 // Normalização — mapeamento explícito por evento oficial
 // ---------------------------------------------------------------------------
 
-test("1) purchase_approved de produto único → COMPRA_APROVADA", () => {
+test("1) purchase_approved de produto único → COMPRA_APROVADA", async () => {
   const r = normalizarEventoCakto(payloadCompraUnicaAprovada("fulano@teste.com", "order-fake-1"));
   assert.ok(r.ok);
   assert.equal(r.evento.tipo, "COMPRA_APROVADA");
@@ -232,7 +232,7 @@ test("1) purchase_approved de produto único → COMPRA_APROVADA", () => {
   assert.equal(r.evento.eventoOficialReconhecido, true);
 });
 
-test("2) purchase_approved de assinatura (data.subscription presente) → ASSINATURA_ATIVA", () => {
+test("2) purchase_approved de assinatura (data.subscription presente) → ASSINATURA_ATIVA", async () => {
   const r = normalizarEventoCakto(payloadAssinaturaAprovada("ciclana@teste.com", "order-fake-2"));
   assert.ok(r.ok);
   assert.equal(r.evento.tipo, "ASSINATURA_ATIVA");
@@ -240,14 +240,14 @@ test("2) purchase_approved de assinatura (data.subscription presente) → ASSINA
   assert.ok(r.evento.periodoFimMs && r.evento.periodoFimMs > Date.now());
 });
 
-test("3) renovação via purchase_approved (paid_payments_quantity > 1) também é ASSINATURA_ATIVA", () => {
+test("3) renovação via purchase_approved (paid_payments_quantity > 1) também é ASSINATURA_ATIVA", async () => {
   const proximaData = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   const r = normalizarEventoCakto(payloadAssinaturaAprovada("beltrano@teste.com", "order-fake-3", { paidCount: 8, nextPaymentDate: proximaData }));
   assert.ok(r.ok);
   assert.equal(r.evento.tipo, "ASSINATURA_ATIVA", "renovação chegando como purchase_approved não pode ser tratada como compra avulsa nem ignorada");
 });
 
-test("3b) renovação via subscription_renewed também é ASSINATURA_ATIVA", () => {
+test("3b) renovação via subscription_renewed também é ASSINATURA_ATIVA", async () => {
   const proximaData = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   const r = normalizarEventoCakto(payloadAssinaturaRenovada("beltrano@teste.com", "order-fake-3b", proximaData));
   assert.ok(r.ok);
@@ -255,45 +255,45 @@ test("3b) renovação via subscription_renewed também é ASSINATURA_ATIVA", () 
   assert.equal(new Date(r.evento.periodoFimMs!).toISOString(), proximaData);
 });
 
-test("4) subscription_canceled → ASSINATURA_CANCELADA", () => {
+test("4) subscription_canceled → ASSINATURA_CANCELADA", async () => {
   const r = normalizarEventoCakto(payloadAssinaturaCancelada("delta@teste.com", "order-fake-4"));
   assert.ok(r.ok);
   assert.equal(r.evento.tipo, "ASSINATURA_CANCELADA");
 });
 
-test("5) refund → REEMBOLSO", () => {
+test("5) refund → REEMBOLSO", async () => {
   const r = normalizarEventoCakto(payloadReembolso("echo@teste.com", "order-fake-5"));
   assert.ok(r.ok);
   assert.equal(r.evento.tipo, "REEMBOLSO");
 });
 
-test("6) chargeback → CHARGEBACK", () => {
+test("6) chargeback → CHARGEBACK", async () => {
   const r = normalizarEventoCakto(payloadChargeback("foxtrot@teste.com", "order-fake-6"));
   assert.ok(r.ok);
   assert.equal(r.evento.tipo, "CHARGEBACK");
 });
 
-test("7) evento desconhecido/futuro não quebra e vira DESCONHECIDO", () => {
+test("7) evento desconhecido/futuro não quebra e vira DESCONHECIDO", async () => {
   const r = normalizarEventoCakto(payloadEventoDesconhecido("golf@teste.com", "order-fake-7"));
   assert.ok(r.ok);
   assert.equal(r.evento.tipo, "DESCONHECIDO");
   assert.equal(r.evento.eventoOficialReconhecido, false);
 });
 
-test("evento oficial mas sem efeito no acesso (ex: checkout_abandonment) também vira DESCONHECIDO, reconhecido=true", () => {
+test("evento oficial mas sem efeito no acesso (ex: checkout_abandonment) também vira DESCONHECIDO, reconhecido=true", async () => {
   const r = normalizarEventoCakto({ secret: SEGREDO, event: "checkout_abandonment", data: { id: "order-fake-abandon", customer: { email: "hotel@teste.com" } } });
   assert.ok(r.ok);
   assert.equal(r.evento.tipo, "DESCONHECIDO");
   assert.equal(r.evento.eventoOficialReconhecido, true);
 });
 
-test("8) payload sem e-mail no data.customer não derruba a normalização", () => {
+test("8) payload sem e-mail no data.customer não derruba a normalização", async () => {
   const r = normalizarEventoCakto({ secret: SEGREDO, event: "purchase_approved", data: { id: "order-fake-8", product: { type: "unique" } } });
   assert.ok(r.ok);
   assert.equal(r.evento.email, null);
 });
 
-test("11) payload inválido (sem event ou sem data) é rejeitado na normalização", () => {
+test("11) payload inválido (sem event ou sem data) é rejeitado na normalização", async () => {
   assert.equal(normalizarEventoCakto({ secret: SEGREDO }).ok, false);
   assert.equal(normalizarEventoCakto({ secret: SEGREDO, event: "purchase_approved" }).ok, false);
   assert.equal(normalizarEventoCakto(null).ok, false);
@@ -304,24 +304,24 @@ test("11) payload inválido (sem event ou sem data) é rejeitado na normalizaç�
 // Aplicação do evento — idempotência, transição de estado, regra preservada
 // ---------------------------------------------------------------------------
 
-test("aplicação: compra única aprovada é registrada (não altera acesso — trial já começa na verificação de e-mail)", () => {
+test("aplicação: compra única aprovada é registrada (não altera acesso — trial já começa na verificação de e-mail)", async () => {
   const email = "loja-unica@teste.com";
   criarUsuarioComAssinatura(email, "trial");
   const payload = payloadCompraUnicaAprovada(email, "order-app-1");
   const norm = normalizarEventoCakto(payload);
   assert.ok(norm.ok);
-  const r = aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
+  const r = await aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
   assert.equal(r.status, "APLICADO");
 });
 
-test("aplicação: assinatura aprovada ativa o acesso do usuário e usa next_payment_date como current_period_end", () => {
+test("aplicação: assinatura aprovada ativa o acesso do usuário e usa next_payment_date como current_period_end", async () => {
   const email = "loja-a@teste.com";
   criarUsuarioComAssinatura(email, "trial");
   const proximaData = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
   const payload = payloadAssinaturaAprovada(email, "order-app-2", { nextPaymentDate: proximaData });
   const norm = normalizarEventoCakto(payload);
   assert.ok(norm.ok);
-  const r = aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
+  const r = await aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
   assert.equal(r.status, "APLICADO");
   const sub = db.prepare("SELECT status, gateway, current_period_end FROM subscriptions WHERE user_id = (SELECT id FROM users WHERE email = ?)").get(email) as any;
   assert.equal(sub.status, "ativa");
@@ -329,36 +329,36 @@ test("aplicação: assinatura aprovada ativa o acesso do usuário e usa next_pay
   assert.equal(new Date(sub.current_period_end).toISOString(), proximaData);
 });
 
-test("10) evento duplicado (mesmo event + data.id) é ignorado na segunda vez", () => {
+test("10) evento duplicado (mesmo event + data.id) é ignorado na segunda vez", async () => {
   const email = "loja-b@teste.com";
   criarUsuarioComAssinatura(email, "trial");
   const payload = payloadAssinaturaAprovada(email, "order-app-dup");
   const norm = normalizarEventoCakto(payload);
   assert.ok(norm.ok);
   const raw = JSON.stringify(payload);
-  const r1 = aplicarEventoCakto(db, norm.evento, raw);
-  const r2 = aplicarEventoCakto(db, norm.evento, raw);
+  const r1 = await aplicarEventoCakto(db, norm.evento, raw);
+  const r2 = await aplicarEventoCakto(db, norm.evento, raw);
   assert.equal(r1.status, "APLICADO");
   assert.equal(r2.status, "IGNORADO_DUPLICADO");
 });
 
-test("renovação (novo data.id) não é bloqueada pela idempotência do evento anterior", () => {
+test("renovação (novo data.id) não é bloqueada pela idempotência do evento anterior", async () => {
   const email = "loja-renov@teste.com";
   criarUsuarioComAssinatura(email, "trial");
   const p1 = payloadAssinaturaAprovada(email, "order-renov-1", { paidCount: 1 });
   const n1 = normalizarEventoCakto(p1);
   assert.ok(n1.ok);
-  const r1 = aplicarEventoCakto(db, n1.evento, JSON.stringify(p1));
+  const r1 = await aplicarEventoCakto(db, n1.evento, JSON.stringify(p1));
   assert.equal(r1.status, "APLICADO");
 
   const p2 = payloadAssinaturaRenovada(email, "order-renov-2", new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString());
   const n2 = normalizarEventoCakto(p2);
   assert.ok(n2.ok);
-  const r2 = aplicarEventoCakto(db, n2.evento, JSON.stringify(p2));
+  const r2 = await aplicarEventoCakto(db, n2.evento, JSON.stringify(p2));
   assert.equal(r2.status, "APLICADO", "uma renovação de verdade (novo pedido) precisa ser aplicada, não ignorada como duplicata");
 });
 
-test("4) cancelamento muda status para 'cancelada' sem apagar current_period_end — access.ts decide o bloqueio, não este módulo", () => {
+test("4) cancelamento muda status para 'cancelada' sem apagar current_period_end — access.ts decide o bloqueio, não este módulo", async () => {
   const email = "loja-c@teste.com";
   const userId = criarUsuarioComAssinatura(email, "ativa");
   const periodoFim = Date.now() + 15 * 24 * 60 * 60 * 1000;
@@ -367,14 +367,14 @@ test("4) cancelamento muda status para 'cancelada' sem apagar current_period_end
   const payload = payloadAssinaturaCancelada(email, "order-app-cancel");
   const norm = normalizarEventoCakto(payload);
   assert.ok(norm.ok);
-  const r = aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
+  const r = await aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
   assert.equal(r.status, "APLICADO");
   const sub = db.prepare("SELECT status, current_period_end FROM subscriptions WHERE user_id = ?").get(userId) as any;
   assert.equal(sub.status, "cancelada");
   assert.equal(sub.current_period_end, periodoFim); // preservado — regra de acesso até o fim do período fica em access.ts
 });
 
-test("5 e 6) refund e chargeback marcam a assinatura como 'estornada'", () => {
+test("5 e 6) refund e chargeback marcam a assinatura como 'estornada'", async () => {
   const casos: [string, ReturnType<typeof payloadReembolso> | ReturnType<typeof payloadChargeback>][] = [
     ["loja-d@teste.com", payloadReembolso("loja-d@teste.com", "order-refund-1")],
     ["loja-e@teste.com", payloadChargeback("loja-e@teste.com", "order-chargeback-1")],
@@ -383,36 +383,36 @@ test("5 e 6) refund e chargeback marcam a assinatura como 'estornada'", () => {
     criarUsuarioComAssinatura(email, "ativa");
     const norm = normalizarEventoCakto(payload);
     assert.ok(norm.ok);
-    const r = aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
+    const r = await aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
     assert.equal(r.status, "APLICADO");
     const sub = db.prepare("SELECT status FROM subscriptions WHERE user_id = (SELECT id FROM users WHERE email = ?)").get(email) as any;
     assert.equal(sub.status, "estornada");
   }
 });
 
-test("9) e-mail existente no payload mas sem usuário cadastrado não derruba o webhook", () => {
+test("9) e-mail existente no payload mas sem usuário cadastrado não derruba o webhook", async () => {
   const payload = payloadAssinaturaAprovada("ninguem-cadastrado@teste.com", "order-app-nouser");
   const norm = normalizarEventoCakto(payload);
   assert.ok(norm.ok);
-  const r = aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
+  const r = await aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
   assert.equal(r.status, "USUARIO_NAO_ENCONTRADO");
 });
 
-test("8) evento sem e-mail no payload é registrado mas não aplicado ao acesso", () => {
+test("8) evento sem e-mail no payload é registrado mas não aplicado ao acesso", async () => {
   const payload = { secret: SEGREDO, event: "purchase_approved", data: { id: "order-app-noemail", product: { type: "unique" } } };
   const norm = normalizarEventoCakto(payload);
   assert.ok(norm.ok);
-  const r = aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
+  const r = await aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
   assert.equal(r.status, "SEM_EMAIL_NO_PAYLOAD");
 });
 
-test("7) evento desconhecido é registrado para auditoria mas não quebra e não altera acesso", () => {
+test("7) evento desconhecido é registrado para auditoria mas não quebra e não altera acesso", async () => {
   const email = "loja-h@teste.com";
   criarUsuarioComAssinatura(email, "trial");
   const payload = payloadEventoDesconhecido(email, "order-app-unknown");
   const norm = normalizarEventoCakto(payload);
   assert.ok(norm.ok);
-  const r = aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
+  const r = await aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
   assert.equal(r.status, "EVENTO_SEM_EFEITO_NO_ACESSO");
   const registrado = db.prepare("SELECT event_type, provider FROM payment_events WHERE user_id = (SELECT id FROM users WHERE email = ?)").get(email) as any;
   assert.equal(registrado.provider, "cakto");
@@ -499,21 +499,21 @@ test("14) endpoint HTTP real: sobe o servidor de verdade e testa /webhook/cakto"
 // Modelo comercial: Kit → trial (regra revisada nesta etapa)
 // ---------------------------------------------------------------------------
 
-test("Kit: purchase_approved (produto único) com usuário já cadastrado inicia o trial de 7 dias", () => {
+test("Kit: purchase_approved (produto único) com usuário já cadastrado inicia o trial de 7 dias", async () => {
   const email = "kit-trial@teste.com";
   const userId = criarUsuarioSemAssinatura(email);
   const payload = payloadCompraUnicaAprovada(email, "order-kit-trial-1");
   const norm = normalizarEventoCakto(payload);
   assert.ok(norm.ok);
   assert.equal(norm.evento.tipo, "COMPRA_APROVADA");
-  const r = aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
+  const r = await aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
   assert.equal(r.status, "APLICADO");
   const sub = db.prepare("SELECT status, trial_started_at, trial_ends_at FROM subscriptions WHERE user_id = ?").get(userId) as any;
   assert.equal(sub.status, "trial");
   assert.ok(sub.trial_ends_at - sub.trial_started_at === 7 * 24 * 60 * 60 * 1000);
 });
 
-test("e-mail verificado sozinho (sem compra do Kit) NÃO inicia trial", () => {
+test("e-mail verificado sozinho (sem compra do Kit) NÃO inicia trial", async () => {
   const email = "so-verificado@teste.com";
   const userId = criarUsuarioSemAssinatura(email, /* verificado */ true);
   // Nenhum evento de compra foi aplicado — simula só a verificação de e-mail.
@@ -521,14 +521,14 @@ test("e-mail verificado sozinho (sem compra do Kit) NÃO inicia trial", () => {
   assert.equal(sub, undefined, "verificar e-mail, sozinho, não pode criar assinatura/trial");
 });
 
-test("trial nunca reinicia: segunda compra do Kit (mesmo e-mail, pedido novo) não mexe no trial já concedido", () => {
+test("trial nunca reinicia: segunda compra do Kit (mesmo e-mail, pedido novo) não mexe no trial já concedido", async () => {
   const email = "kit-duplicado@teste.com";
   const userId = criarUsuarioSemAssinatura(email);
 
   const p1 = payloadCompraUnicaAprovada(email, "order-kit-dup-1");
   const n1 = normalizarEventoCakto(p1);
   assert.ok(n1.ok);
-  aplicarEventoCakto(db, n1.evento, JSON.stringify(p1));
+  await aplicarEventoCakto(db, n1.evento, JSON.stringify(p1));
   const subApos1 = db.prepare("SELECT trial_started_at, trial_ends_at FROM subscriptions WHERE user_id = ?").get(userId) as any;
   assert.ok(subApos1);
 
@@ -537,7 +537,7 @@ test("trial nunca reinicia: segunda compra do Kit (mesmo e-mail, pedido novo) n�
   const p2 = payloadCompraUnicaAprovada(email, "order-kit-dup-2");
   const n2 = normalizarEventoCakto(p2);
   assert.ok(n2.ok);
-  const r2 = aplicarEventoCakto(db, n2.evento, JSON.stringify(p2));
+  const r2 = await aplicarEventoCakto(db, n2.evento, JSON.stringify(p2));
   assert.equal(r2.status, "APLICADO"); // a compra em si é registrada normalmente
 
   const subApos2 = db.prepare("SELECT trial_started_at, trial_ends_at FROM subscriptions WHERE user_id = ?").get(userId) as any;
@@ -548,12 +548,12 @@ test("trial nunca reinicia: segunda compra do Kit (mesmo e-mail, pedido novo) n�
   assert.equal(registros.n, 1, "um único registro de trial por e-mail, para sempre");
 });
 
-test("compra do Kit ANTES do cadastro: fica registrada e não se perde", () => {
+test("compra do Kit ANTES do cadastro: fica registrada e não se perde", async () => {
   const email = "compra-antes-do-cadastro@teste.com";
   const payload = payloadCompraUnicaAprovada(email, "order-antes-cadastro-1");
   const norm = normalizarEventoCakto(payload);
   assert.ok(norm.ok);
-  const r = aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
+  const r = await aplicarEventoCakto(db, norm.evento, JSON.stringify(payload));
   assert.equal(r.status, "COMPRA_REGISTRADA_AGUARDANDO_CADASTRO");
 
   const pendente = db.prepare("SELECT email, claimed_user_id FROM kit_purchases WHERE provider_order_id = 'order-antes-cadastro-1'").get() as any;
@@ -562,7 +562,7 @@ test("compra do Kit ANTES do cadastro: fica registrada e não se perde", () => {
 
   // Agora o cadastro acontece (equivalente ao POST /signup chamando vincularComprasPendentes).
   const userId = criarUsuarioSemAssinatura(email, false);
-  const concessao = vincularComprasPendentes(db, email, userId);
+  const concessao = await vincularComprasPendentes(db, email, userId);
   assert.ok(concessao?.concedido, "a compra pendente precisa virar trial assim que a conta é criada");
 
   const sub = db.prepare("SELECT status FROM subscriptions WHERE user_id = ?").get(userId) as any;
@@ -572,12 +572,12 @@ test("compra do Kit ANTES do cadastro: fica registrada e não se perde", () => {
   assert.equal(pendenteDepois.claimed_user_id, userId);
 });
 
-test("concederTrialSeElegivel nunca concede duas vezes para o mesmo e-mail, mesmo chamada diretamente", () => {
+test("concederTrialSeElegivel nunca concede duas vezes para o mesmo e-mail, mesmo chamada diretamente", async () => {
   const email = "chamada-direta@teste.com";
   const userId = criarUsuarioSemAssinatura(email);
-  const r1 = concederTrialSeElegivel(db, email, userId);
+  const r1 = await concederTrialSeElegivel(db, email, userId);
   assert.equal(r1.concedido, true);
-  const r2 = concederTrialSeElegivel(db, email, userId);
+  const r2 = await concederTrialSeElegivel(db, email, userId);
   assert.equal(r2.concedido, false);
   assert.equal(r2.motivo, "EMAIL_JA_TEVE_TRIAL");
 });

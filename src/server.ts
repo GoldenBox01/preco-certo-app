@@ -92,13 +92,13 @@ function json(res: http.ServerResponse, obj: unknown, status = 200) {
 // Helpers de domínio
 // ---------------------------------------------------------------------------
 
-function getStoreTaxasBp(userId: string): bigint {
-  const rows = db.prepare("SELECT rate_bp FROM store_fees WHERE user_id = ?").all(userId) as { rate_bp: number }[];
+async function getStoreTaxasBp(userId: string): Promise<bigint> {
+  const rows = await db.prepare("SELECT rate_bp FROM store_fees WHERE user_id = ?").all(userId) as { rate_bp: number }[];
   return rows.reduce((acc, r) => acc + BigInt(r.rate_bp), 0n);
 }
 
-function getStore(userId: string): any {
-  return db.prepare("SELECT * FROM stores WHERE user_id = ?").get(userId);
+async function getStore(userId: string): Promise<any> {
+  return await db.prepare("SELECT * FROM stores WHERE user_id = ?").get(userId);
 }
 
 function produtoDeRow(row: any, taxasBp: bigint, taxaFixaCent: bigint): Produto {
@@ -142,19 +142,19 @@ function badgeSituacao(s: Situacao): string {
 // Autenticação — carrega usuário da sessão (rota "authenticated")
 // ---------------------------------------------------------------------------
 
-function currentUser(req: http.IncomingMessage): SessionUser | null {
+async function currentUser(req: http.IncomingMessage): Promise<SessionUser | null> {
   const cookies = parseCookies(req);
-  return getUserBySessionToken(cookies["session"]);
+  return await getUserBySessionToken(cookies["session"]);
 }
 
 /** Rotas protegidas: exige sessão + acesso liberado pela regra de acesso (Etapa 2). */
-function requireAccess(req: http.IncomingMessage, res: http.ServerResponse): { user: SessionUser; warning?: string } | null {
-  const user = currentUser(req);
+async function requireAccess(req: http.IncomingMessage, res: http.ServerResponse): Promise<{ user: SessionUser; warning?: string } | null> {
+  const user = await currentUser(req);
   if (!user) {
     redirect(res, "/login");
     return null;
   }
-  const decisao = decidirAcesso(user.id);
+  const decisao = await decidirAcesso(user.id);
   if (!decisao.allowed) {
     redirect(res, `/bloqueado?motivo=${decisao.reason}`);
     return null;
@@ -176,8 +176,8 @@ function isAdminEmail(email: string): boolean {
   return lista.includes(email.toLowerCase());
 }
 
-function requireAdmin(req: http.IncomingMessage, res: http.ServerResponse): { user: SessionUser } | null {
-  const user = currentUser(req);
+async function requireAdmin(req: http.IncomingMessage, res: http.ServerResponse): Promise<{ user: SessionUser } | null> {
+  const user = await currentUser(req);
   if (!user || !isAdminEmail(user.email)) {
     html(res, layout({ title: "Não encontrado" }, "<h1>Página não encontrada</h1>"), 404);
     return null;
@@ -287,7 +287,7 @@ export const server = http.createServer(async (req, res) => {
 // PÚBLICO — cadastro, login, recuperação de senha
 // ---------------------------------------------------------------------------
 
-route("GET", "/signup", (req, res) => {
+route("GET", "/signup", async (req, res) => {
   html(
     res,
     layout(
@@ -317,7 +317,7 @@ route("POST", "/signup", async (req, res) => {
     );
     return;
   }
-  const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(email);
+  const existing = await db.prepare("SELECT id FROM users WHERE email = ?").get(email);
   if (existing) {
     html(
       res,
@@ -328,7 +328,7 @@ route("POST", "/signup", async (req, res) => {
   const id = newId();
   const verifyToken = randomToken();
   const now = nowMs();
-  db.prepare(
+  await db.prepare(
     "INSERT INTO users (id, email, password_hash, email_verified, verify_token, verify_token_expires, account_status, created_at) VALUES (?,?,?,?,?,?,?,?)"
   ).run(id, email, hashPassword(password), 0, verifyToken, now + 48 * 60 * 60 * 1000, "ativa", now);
 
@@ -336,7 +336,7 @@ route("POST", "/signup", async (req, res) => {
   // (webhook /webhook/cakto), NUNCA da verificação de e-mail. Se a compra
   // já chegou antes deste cadastro, ela está guardada em kit_purchases —
   // vincula agora e concede o trial (uma única vez por e-mail).
-  const concessao = vincularComprasPendentes(db, email, id, now);
+  const concessao = await vincularComprasPendentes(db, email, id, now);
 
   // LIMITAÇÃO CONHECIDA: nenhum serviço de e-mail foi contratado (fora do escopo
   // autorizado nesta etapa). Em dev, o link de verificação é registrado no
@@ -359,9 +359,9 @@ route("POST", "/signup", async (req, res) => {
   );
 });
 
-route("GET", "/verificar", (req, res, params, url) => {
+route("GET", "/verificar", async (req, res, params, url) => {
   const token = url.searchParams.get("token") || "";
-  const user = db.prepare("SELECT * FROM users WHERE verify_token = ?").get(token) as any;
+  const user = await db.prepare("SELECT * FROM users WHERE verify_token = ?").get(token) as any;
   if (!user || !user.verify_token_expires || user.verify_token_expires < nowMs()) {
     html(
       res,
@@ -373,17 +373,17 @@ route("GET", "/verificar", (req, res, params, url) => {
     return;
   }
   const now = nowMs();
-  db.prepare("UPDATE users SET email_verified = 1, verify_token = NULL, verify_token_expires = NULL WHERE id = ?").run(user.id);
-  db.prepare("INSERT OR IGNORE INTO stores (user_id, nome) VALUES (?, '')").run(user.id);
+  await db.prepare("UPDATE users SET email_verified = 1, verify_token = NULL, verify_token_expires = NULL WHERE id = ?").run(user.id);
+  await db.prepare("INSERT OR IGNORE INTO stores (user_id, nome) VALUES (?, '')").run(user.id);
 
   // A verificação de e-mail NÃO inicia trial (regra do produto). O trial só
   // começa com a compra aprovada do Kit — mas se ela chegou depois deste
   // cadastro e antes desta verificação, tentamos vincular aqui também, para
   // não depender só do momento exato do /signup.
-  const sub = db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(user.id);
-  if (!sub) vincularComprasPendentes(db, user.email, user.id, now);
+  const sub = await db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(user.id);
+  if (!sub) await vincularComprasPendentes(db, user.email, user.id, now);
 
-  const temAcesso = db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(user.id);
+  const temAcesso = await db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(user.id);
 
   html(
     res,
@@ -400,7 +400,7 @@ route("GET", "/verificar", (req, res, params, url) => {
   );
 });
 
-route("GET", "/login", (req, res, params, url) => {
+route("GET", "/login", async (req, res, params, url) => {
   const erro = url.searchParams.get("erro");
   html(
     res,
@@ -427,24 +427,24 @@ route("POST", "/login", async (req, res) => {
   const body = await readBody(req);
   const email = (body.email || "").trim().toLowerCase();
   const password = body.password || "";
-  const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email) as any;
+  const user = await db.prepare("SELECT * FROM users WHERE email = ?").get(email) as any;
   if (!user || !verifyPassword(password, user.password_hash)) {
     redirect(res, "/login?erro=" + encodeURIComponent("E-mail ou senha incorretos."));
     return;
   }
-  const token = createSession(user.id);
+  const token = await createSession(user.id);
   setCookie(res, "session", token, 30 * 24 * 60 * 60);
   redirect(res, "/");
 });
 
-route("POST", "/logout", (req, res) => {
+route("POST", "/logout", async (req, res) => {
   const cookies = parseCookies(req);
-  if (cookies["session"]) destroySession(cookies["session"]);
+  if (cookies["session"]) await destroySession(cookies["session"]);
   clearCookie(res, "session");
   redirect(res, "/login");
 });
 
-route("GET", "/esqueci-senha", (req, res) => {
+route("GET", "/esqueci-senha", async (req, res) => {
   html(
     res,
     layout(
@@ -462,11 +462,11 @@ route("GET", "/esqueci-senha", (req, res) => {
 route("POST", "/esqueci-senha", async (req, res) => {
   const body = await readBody(req);
   const email = (body.email || "").trim().toLowerCase();
-  const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email) as any;
+  const user = await db.prepare("SELECT * FROM users WHERE email = ?").get(email) as any;
   // Mesma resposta exista ou não a conta, para não revelar e-mails cadastrados.
   if (user) {
     const token = randomToken();
-    db.prepare("UPDATE users SET reset_token = ?, reset_token_expires = ? WHERE id = ?").run(token, nowMs() + 2 * 60 * 60 * 1000, user.id);
+    await db.prepare("UPDATE users SET reset_token = ?, reset_token_expires = ? WHERE id = ?").run(token, nowMs() + 2 * 60 * 60 * 1000, user.id);
     console.log(`[e-mail simulado] Redefinição de senha para ${email}: http://localhost:${PORT}/redefinir-senha?token=${token}`);
   }
   html(
@@ -478,7 +478,7 @@ route("POST", "/esqueci-senha", async (req, res) => {
   );
 });
 
-route("GET", "/redefinir-senha", (req, res, params, url) => {
+route("GET", "/redefinir-senha", async (req, res, params, url) => {
   const token = url.searchParams.get("token") || "";
   html(
     res,
@@ -497,12 +497,12 @@ route("GET", "/redefinir-senha", (req, res, params, url) => {
 
 route("POST", "/redefinir-senha", async (req, res) => {
   const body = await readBody(req);
-  const user = db.prepare("SELECT * FROM users WHERE reset_token = ?").get(body.token || "") as any;
+  const user = await db.prepare("SELECT * FROM users WHERE reset_token = ?").get(body.token || "") as any;
   if (!user || !user.reset_token_expires || user.reset_token_expires < nowMs() || (body.password || "").length < 8) {
     html(res, layout({ title: "Link inválido" }, `<h1>Link inválido ou expirado</h1><a class="btn" href="/esqueci-senha">Solicitar novo link</a>`));
     return;
   }
-  db.prepare("UPDATE users SET password_hash = ?, reset_token = NULL, reset_token_expires = NULL WHERE id = ?").run(hashPassword(body.password), user.id);
+  await db.prepare("UPDATE users SET password_hash = ?, reset_token = NULL, reset_token_expires = NULL WHERE id = ?").run(hashPassword(body.password), user.id);
   html(res, layout({ title: "Senha alterada" }, `<h1>Senha alterada</h1><div class="ok">Sua senha foi atualizada.</div><a class="btn" href="/login">Entrar</a>`));
 });
 
@@ -510,30 +510,30 @@ route("POST", "/redefinir-senha", async (req, res) => {
 // AUTENTICADO (sem exigir acesso liberado) — status da conta / assinatura
 // ---------------------------------------------------------------------------
 
-route("GET", "/bloqueado", (req, res, params, url) => {
-  const user = currentUser(req);
+route("GET", "/bloqueado", async (req, res, params, url) => {
+  const user = await currentUser(req);
   if (!user) return redirect(res, "/login");
   const motivo = (url.searchParams.get("motivo") || "TRIAL_ENDED") as AccessReason;
   const info = REASON_TEXTO[motivo] || REASON_TEXTO.TRIAL_ENDED;
   html(res, blockingScreen(info.titulo, info.mensagem, info.botao, info.href, !info.semReativar));
 });
 
-route("POST", "/reenviar-verificacao", (req, res) => {
+route("POST", "/reenviar-verificacao", async (req, res) => {
   const user = currentUser(req);
   if (!user) return redirect(res, "/login");
-  const full = db.prepare("SELECT * FROM users WHERE id = ?").get(user.id) as any;
+  const full = await db.prepare("SELECT * FROM users WHERE id = ?").get(user.id) as any;
   if (full.email_verified) return redirect(res, "/");
   const token = randomToken();
-  db.prepare("UPDATE users SET verify_token = ?, verify_token_expires = ? WHERE id = ?").run(token, nowMs() + 48 * 60 * 60 * 1000, user.id);
+  await db.prepare("UPDATE users SET verify_token = ?, verify_token_expires = ? WHERE id = ?").run(token, nowMs() + 48 * 60 * 60 * 1000, user.id);
   console.log(`[e-mail simulado] Verificação para ${full.email}: http://localhost:${PORT}/verificar?token=${token}`);
   html(res, layout({ title: "E-mail reenviado" }, `<h1>E-mail reenviado</h1><div class="ok">Confira sua caixa de entrada.</div>`));
 });
 
-route("GET", "/assinatura", (req, res) => {
+route("GET", "/assinatura", async (req, res) => {
   const user = currentUser(req);
   if (!user) return redirect(res, "/login");
-  const sub = db.prepare("SELECT * FROM subscriptions WHERE user_id = ?").get(user.id) as any;
-  const decisao = decidirAcesso(user.id);
+  const sub = await db.prepare("SELECT * FROM subscriptions WHERE user_id = ?").get(user.id) as any;
+  const decisao = await decidirAcesso(user.id);
 
   let statusLinha = "Sem assinatura";
   let acaoBtn = `<a class="btn" href="#">Configurar Cakto para assinar</a>`;
@@ -572,8 +572,8 @@ route("GET", "/assinatura", (req, res) => {
 // PROTEGIDO — onboarding
 // ---------------------------------------------------------------------------
 
-route("GET", "/onboarding", (req, res) => {
-  const ctx = requireAccess(req, res);
+route("GET", "/onboarding", async (req, res) => {
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
   html(
     res,
@@ -610,7 +610,7 @@ route("GET", "/onboarding", (req, res) => {
 });
 
 route("POST", "/onboarding", async (req, res) => {
-  const ctx = requireAccess(req, res);
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
   const body = await readBody(req);
   const nome = (body.nome || "").trim();
@@ -623,11 +623,11 @@ route("POST", "/onboarding", async (req, res) => {
     return;
   }
 
-  db.prepare(
+  await db.prepare(
     "UPDATE stores SET nome=?, taxa_fixa_cent=?, margem_alvo_bp=?, margem_minima_bp=?, onboarding_completo=1 WHERE user_id=?"
   ).run(nome, taxaFixaCent.toString(), margemDesejadaBp.toString(), margemMinimaBp.toString(), ctx.user.id);
 
-  db.prepare("DELETE FROM store_fees WHERE user_id = ?").run(ctx.user.id);
+  await db.prepare("DELETE FROM store_fees WHERE user_id = ?").run(ctx.user.id);
   const taxas: [string, string][] = [
     [body.taxa1_nome || "", body.taxa1_pct || ""],
     [body.taxa2_nome || "", body.taxa2_pct || ""],
@@ -636,7 +636,7 @@ route("POST", "/onboarding", async (req, res) => {
     if (!nomeTaxa.trim() || !pct.trim()) continue;
     const bp = parsePercentToBp(pct);
     if (bp === null) continue;
-    db.prepare("INSERT INTO store_fees (id, user_id, nome, rate_bp) VALUES (?,?,?,?)").run(newId(), ctx.user.id, nomeTaxa.trim(), bp.toString());
+    await db.prepare("INSERT INTO store_fees (id, user_id, nome, rate_bp) VALUES (?,?,?,?)").run(newId(), ctx.user.id, nomeTaxa.trim(), bp.toString());
   }
 
   redirect(res, "/produtos/novo");
@@ -646,16 +646,16 @@ route("POST", "/onboarding", async (req, res) => {
 // PROTEGIDO — dashboard (Início)
 // ---------------------------------------------------------------------------
 
-route("GET", "/", (req, res) => {
-  const ctx = requireAccess(req, res);
+route("GET", "/", async (req, res) => {
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
-  const store = getStore(ctx.user.id);
+  const store = await getStore(ctx.user.id);
   if (!store || !store.onboarding_completo) return redirect(res, "/onboarding");
 
-  const taxasBp = getStoreTaxasBp(ctx.user.id);
+  const taxasBp = await getStoreTaxasBp(ctx.user.id);
   const taxaFixaCent = BigInt(store.taxa_fixa_cent);
   const margemMinimaBp = BigInt(store.margem_minima_bp);
-  const produtos = db.prepare("SELECT * FROM products WHERE user_id = ?").all(ctx.user.id) as any[];
+  const produtos = await db.prepare("SELECT * FROM products WHERE user_id = ?").all(ctx.user.id) as any[];
 
   let contagem = { prejuizo: 0, abaixo_minima: 0, abaixo_alvo: 0, ok: 0 } as Record<Situacao, number>;
   const comSituacao = produtos.map((row) => {
@@ -679,7 +679,7 @@ route("GET", "/", (req, res) => {
       ? `<div class="aviso">Assinatura cancelada. Você ainda tem acesso até o fim do período pago. <a href="/assinatura">Reativar</a></div>`
       : "";
 
-  const sub = db.prepare("SELECT * FROM subscriptions WHERE user_id = ?").get(ctx.user.id) as any;
+  const sub = await db.prepare("SELECT * FROM subscriptions WHERE user_id = ?").get(ctx.user.id) as any;
   const trialFaixa =
     sub && sub.status === "trial"
       ? `<div class="card"><strong>Período de teste</strong><p class="muted">Termina em ${new Date(sub.trial_ends_at).toLocaleString("pt-BR")}</p><a class="link-sutil" href="/assinatura">Ver assinatura</a></div>`
@@ -723,17 +723,17 @@ route("GET", "/", (req, res) => {
 // PROTEGIDO — produtos
 // ---------------------------------------------------------------------------
 
-route("GET", "/produtos", (req, res, params, url) => {
-  const ctx = requireAccess(req, res);
+route("GET", "/produtos", async (req, res, params, url) => {
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
-  const store = getStore(ctx.user.id);
+  const store = await getStore(ctx.user.id);
   if (!store || !store.onboarding_completo) return redirect(res, "/onboarding");
 
   const busca = (url.searchParams.get("q") || "").trim().toLowerCase();
-  const taxasBp = getStoreTaxasBp(ctx.user.id);
+  const taxasBp = await getStoreTaxasBp(ctx.user.id);
   const taxaFixaCent = BigInt(store.taxa_fixa_cent);
   const margemMinimaBp = BigInt(store.margem_minima_bp);
-  let produtos = db.prepare("SELECT * FROM products WHERE user_id = ? ORDER BY nome").all(ctx.user.id) as any[];
+  let produtos = await db.prepare("SELECT * FROM products WHERE user_id = ? ORDER BY nome").all(ctx.user.id) as any[];
   if (busca) produtos = produtos.filter((p) => p.nome.toLowerCase().includes(busca));
 
   const itens = produtos
@@ -795,16 +795,16 @@ function formProduto(titulo: string, action: string, row: any | null, erro?: str
   );
 }
 
-route("GET", "/produtos/novo", (req, res) => {
-  const ctx = requireAccess(req, res);
+route("GET", "/produtos/novo", async (req, res) => {
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
-  const store = getStore(ctx.user.id);
+  const store = await getStore(ctx.user.id);
   if (!store || !store.onboarding_completo) return redirect(res, "/onboarding");
   html(res, formProduto("Novo produto", "/produtos/novo", null));
 });
 
 route("POST", "/produtos/novo", async (req, res) => {
-  const ctx = requireAccess(req, res);
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
   const body = await readBody(req);
   const custoCompra = parseReaisToCentavos(body.custo_compra || "");
@@ -820,21 +820,21 @@ route("POST", "/produtos/novo", async (req, res) => {
 
   const id = newId();
   const now = nowMs();
-  db.prepare(
+  await db.prepare(
     "INSERT INTO products (id, user_id, nome, custo_compra_cent, outros_custos_cent, preco_atual_cent, margem_alvo_bp, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)"
   ).run(id, ctx.user.id, nome, custoCompra.toString(), outrosCustos.toString(), precoAtual.toString(), margemAlvo !== null ? margemAlvo.toString() : null, now, now);
 
   redirect(res, `/produtos/${id}`);
 });
 
-route("GET", "/produtos/:id", (req, res, params, url) => {
-  const ctx = requireAccess(req, res);
+route("GET", "/produtos/:id", async (req, res, params, url) => {
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
-  const row = db.prepare("SELECT * FROM products WHERE id = ? AND user_id = ?").get(params.id, ctx.user.id) as any;
+  const row = await db.prepare("SELECT * FROM products WHERE id = ? AND user_id = ?").get(params.id, ctx.user.id) as any;
   if (!row) return html(res, layout({ title: "Produto não encontrado" }, "<h1>Produto não encontrado</h1>"), 404);
 
-  const store = getStore(ctx.user.id);
-  const taxasBp = getStoreTaxasBp(ctx.user.id);
+  const store = await getStore(ctx.user.id);
+  const taxasBp = await getStoreTaxasBp(ctx.user.id);
   const taxaFixaCent = BigInt(store.taxa_fixa_cent);
   const margemMinimaBp = BigInt(store.margem_minima_bp);
   const margemAlvoBp = row.margem_alvo_bp !== null ? BigInt(row.margem_alvo_bp) : BigInt(store.margem_alvo_bp);
@@ -952,18 +952,18 @@ route("GET", "/produtos/:id", (req, res, params, url) => {
   );
 });
 
-route("GET", "/produtos/:id/editar", (req, res, params) => {
-  const ctx = requireAccess(req, res);
+route("GET", "/produtos/:id/editar", async (req, res, params) => {
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
-  const row = db.prepare("SELECT * FROM products WHERE id = ? AND user_id = ?").get(params.id, ctx.user.id) as any;
+  const row = await db.prepare("SELECT * FROM products WHERE id = ? AND user_id = ?").get(params.id, ctx.user.id) as any;
   if (!row) return html(res, layout({ title: "Produto não encontrado" }, "<h1>Produto não encontrado</h1>"), 404);
   html(res, formProduto("Editar produto", `/produtos/${row.id}`, row));
 });
 
 route("POST", "/produtos/:id", async (req, res, params) => {
-  const ctx = requireAccess(req, res);
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
-  const row = db.prepare("SELECT * FROM products WHERE id = ? AND user_id = ?").get(params.id, ctx.user.id) as any;
+  const row = await db.prepare("SELECT * FROM products WHERE id = ? AND user_id = ?").get(params.id, ctx.user.id) as any;
   if (!row) return html(res, layout({ title: "Produto não encontrado" }, "<h1>Produto não encontrado</h1>"), 404);
 
   const body = await readBody(req);
@@ -978,29 +978,29 @@ route("POST", "/produtos/:id", async (req, res, params) => {
     return;
   }
 
-  db.prepare(
+  await db.prepare(
     "UPDATE products SET nome=?, custo_compra_cent=?, outros_custos_cent=?, preco_atual_cent=?, margem_alvo_bp=?, updated_at=? WHERE id=?"
   ).run(nome, custoCompra.toString(), outrosCustos.toString(), precoAtual.toString(), margemAlvo !== null ? margemAlvo.toString() : null, nowMs(), row.id);
 
   redirect(res, `/produtos/${row.id}`);
 });
 
-route("POST", "/produtos/:id/excluir", (req, res, params) => {
-  const ctx = requireAccess(req, res);
+route("POST", "/produtos/:id/excluir", async (req, res, params) => {
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
-  db.prepare("DELETE FROM products WHERE id = ? AND user_id = ?").run(params.id, ctx.user.id);
+  await db.prepare("DELETE FROM products WHERE id = ? AND user_id = ?").run(params.id, ctx.user.id);
   redirect(res, "/produtos");
 });
 
 route("POST", "/produtos/:id/aplicar-preco", async (req, res, params) => {
-  const ctx = requireAccess(req, res);
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
-  const row = db.prepare("SELECT * FROM products WHERE id = ? AND user_id = ?").get(params.id, ctx.user.id) as any;
+  const row = await db.prepare("SELECT * FROM products WHERE id = ? AND user_id = ?").get(params.id, ctx.user.id) as any;
   if (!row) return html(res, layout({ title: "Produto não encontrado" }, "<h1>Produto não encontrado</h1>"), 404);
   const body = await readBody(req);
   const precoCent = BigInt(body.preco_cent || "0");
   if (precoCent > 0n) {
-    db.prepare("UPDATE products SET preco_atual_cent = ?, updated_at = ? WHERE id = ?").run(precoCent.toString(), nowMs(), row.id);
+    await db.prepare("UPDATE products SET preco_atual_cent = ?, updated_at = ? WHERE id = ?").run(precoCent.toString(), nowMs(), row.id);
   }
   redirect(res, `/produtos/${row.id}`);
 });
@@ -1009,17 +1009,17 @@ route("POST", "/produtos/:id/aplicar-preco", async (req, res, params) => {
 // PROTEGIDO — meta de lucro
 // ---------------------------------------------------------------------------
 
-route("GET", "/meta", (req, res) => {
-  const ctx = requireAccess(req, res);
+route("GET", "/meta", async (req, res) => {
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
-  const store = getStore(ctx.user.id);
+  const store = await getStore(ctx.user.id);
   if (!store || !store.onboarding_completo) return redirect(res, "/onboarding");
 
-  const taxasBp = getStoreTaxasBp(ctx.user.id);
+  const taxasBp = await getStoreTaxasBp(ctx.user.id);
   const taxaFixaCent = BigInt(store.taxa_fixa_cent);
   const custosFixosCent = BigInt(store.custos_fixos_cent || 0);
   const metaLucroCent = BigInt(store.meta_lucro_cent || 0);
-  const produtos = db.prepare("SELECT * FROM products WHERE user_id = ?").all(ctx.user.id) as any[];
+  const produtos = await db.prepare("SELECT * FROM products WHERE user_id = ?").all(ctx.user.id) as any[];
 
   const linhas = produtos
     .map((row) => {
@@ -1053,12 +1053,12 @@ route("GET", "/meta", (req, res) => {
 });
 
 route("POST", "/meta", async (req, res) => {
-  const ctx = requireAccess(req, res);
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
   const body = await readBody(req);
   const custosFixos = parseReaisToCentavos(body.custos_fixos || "0") ?? 0n;
   const metaLucro = parseReaisToCentavos(body.meta_lucro || "0") ?? 0n;
-  db.prepare("UPDATE stores SET custos_fixos_cent = ?, meta_lucro_cent = ? WHERE user_id = ?").run(custosFixos.toString(), metaLucro.toString(), ctx.user.id);
+  await db.prepare("UPDATE stores SET custos_fixos_cent = ?, meta_lucro_cent = ? WHERE user_id = ?").run(custosFixos.toString(), metaLucro.toString(), ctx.user.id);
   redirect(res, "/meta");
 });
 
@@ -1066,12 +1066,12 @@ route("POST", "/meta", async (req, res) => {
 // PROTEGIDO — ajustes
 // ---------------------------------------------------------------------------
 
-route("GET", "/ajustes", (req, res) => {
-  const ctx = requireAccess(req, res);
+route("GET", "/ajustes", async (req, res) => {
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
-  const store = getStore(ctx.user.id);
+  const store = await getStore(ctx.user.id);
   if (!store) return redirect(res, "/onboarding");
-  const fees = db.prepare("SELECT * FROM store_fees WHERE user_id = ?").all(ctx.user.id) as any[];
+  const fees = await db.prepare("SELECT * FROM store_fees WHERE user_id = ?").all(ctx.user.id) as any[];
 
   html(
     res,
@@ -1105,7 +1105,7 @@ route("GET", "/ajustes", (req, res) => {
 });
 
 route("POST", "/ajustes", async (req, res) => {
-  const ctx = requireAccess(req, res);
+  const ctx = await requireAccess(req, res);
   if (!ctx) return;
   const body = await readBody(req);
   const margemDesejadaBp = parsePercentToBp(body.margem_desejada || "");
@@ -1118,7 +1118,7 @@ route("POST", "/ajustes", async (req, res) => {
     return;
   }
 
-  db.prepare("UPDATE stores SET nome=?, taxa_fixa_cent=?, margem_alvo_bp=?, margem_minima_bp=? WHERE user_id=?").run(
+  await db.prepare("UPDATE stores SET nome=?, taxa_fixa_cent=?, margem_alvo_bp=?, margem_minima_bp=? WHERE user_id=?").run(
     nome,
     taxaFixaCent.toString(),
     margemDesejadaBp.toString(),
@@ -1126,7 +1126,7 @@ route("POST", "/ajustes", async (req, res) => {
     ctx.user.id
   );
 
-  db.prepare("DELETE FROM store_fees WHERE user_id = ?").run(ctx.user.id);
+  await db.prepare("DELETE FROM store_fees WHERE user_id = ?").run(ctx.user.id);
   const taxas: [string, string][] = [
     [body.taxa1_nome || "", body.taxa1_pct || ""],
     [body.taxa2_nome || "", body.taxa2_pct || ""],
@@ -1135,7 +1135,7 @@ route("POST", "/ajustes", async (req, res) => {
     if (!nomeTaxa.trim() || !pct.trim()) continue;
     const bp = parsePercentToBp(pct);
     if (bp === null) continue;
-    db.prepare("INSERT INTO store_fees (id, user_id, nome, rate_bp) VALUES (?,?,?,?)").run(newId(), ctx.user.id, nomeTaxa.trim(), bp.toString());
+    await db.prepare("INSERT INTO store_fees (id, user_id, nome, rate_bp) VALUES (?,?,?,?)").run(newId(), ctx.user.id, nomeTaxa.trim(), bp.toString());
   }
 
   redirect(res, "/ajustes");
@@ -1185,7 +1185,7 @@ route("POST", "/webhook/cakto", async (req, res) => {
     return;
   }
 
-  const resultado = aplicarEventoCakto(db, normalizado.evento, rawBody);
+  const resultado = await aplicarEventoCakto(db, normalizado.evento, rawBody);
   json(res, { ok: true, resultado: resultado.status, evento: normalizado.evento.eventoOriginal });
 });
 
@@ -1206,8 +1206,8 @@ function linhaStatusAssinatura(sub: any): string {
   return sub.status;
 }
 
-route("GET", "/admin", (req, res) => {
-  const ctx = requireAdmin(req, res);
+route("GET", "/admin", async (req, res) => {
+  const ctx = await requireAdmin(req, res);
   if (!ctx) return;
   const usuarios = db
     .prepare(
@@ -1250,41 +1250,41 @@ route("GET", "/admin", (req, res) => {
 });
 
 route("POST", "/admin/usuarios/:id/bloquear", async (req, res, params) => {
-  const ctx = requireAdmin(req, res);
+  const ctx = await requireAdmin(req, res);
   if (!ctx) return;
   const body = await readBody(req);
   const motivo = (body.motivo || "Bloqueado pelo admin").trim();
-  db.prepare("UPDATE subscriptions SET admin_block = 1, admin_block_reason = ? WHERE user_id = ?").run(motivo, params.id);
+  await db.prepare("UPDATE subscriptions SET admin_block = 1, admin_block_reason = ? WHERE user_id = ?").run(motivo, params.id);
   redirect(res, "/admin");
 });
 
-route("POST", "/admin/usuarios/:id/desbloquear", (req, res, params) => {
-  const ctx = requireAdmin(req, res);
+route("POST", "/admin/usuarios/:id/desbloquear", async (req, res, params) => {
+  const ctx = await requireAdmin(req, res);
   if (!ctx) return;
-  db.prepare("UPDATE subscriptions SET admin_block = 0, admin_block_reason = NULL WHERE user_id = ?").run(params.id);
+  await db.prepare("UPDATE subscriptions SET admin_block = 0, admin_block_reason = NULL WHERE user_id = ?").run(params.id);
   redirect(res, "/admin");
 });
 
 route("POST", "/admin/usuarios/:id/conceder-acesso", async (req, res, params) => {
-  const ctx = requireAdmin(req, res);
+  const ctx = await requireAdmin(req, res);
   if (!ctx) return;
   const body = await readBody(req);
   const dias = (body.dias || "").trim();
   const ate = dias ? nowMs() + Number(dias) * 24 * 60 * 60 * 1000 : -1; // -1 = sem prazo (ver access.ts)
-  const existe = db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(params.id);
+  const existe = await db.prepare("SELECT user_id FROM subscriptions WHERE user_id = ?").get(params.id);
   if (existe) {
-    db.prepare("UPDATE subscriptions SET manual_grant_until = ?, manual_grant_reason = 'Concessão manual do admin' WHERE user_id = ?").run(ate, params.id);
+    await db.prepare("UPDATE subscriptions SET manual_grant_until = ?, manual_grant_reason = 'Concessão manual do admin' WHERE user_id = ?").run(ate, params.id);
   } else {
     const now = nowMs();
-    db.prepare(
+    await db.prepare(
       "INSERT INTO subscriptions (user_id, status, trial_started_at, trial_ends_at, manual_grant_until, manual_grant_reason) VALUES (?, 'trial', ?, ?, ?, 'Concessão manual do admin')"
     ).run(params.id, now, now, ate);
   }
   redirect(res, "/admin");
 });
 
-route("GET", "/admin/eventos", (req, res) => {
-  const ctx = requireAdmin(req, res);
+route("GET", "/admin/eventos", async (req, res) => {
+  const ctx = await requireAdmin(req, res);
   if (!ctx) return;
   const eventos = db
     .prepare(
