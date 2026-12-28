@@ -154,6 +154,17 @@ async function requireAccess(req: http.IncomingMessage, res: http.ServerResponse
     redirect(res, "/login");
     return null;
   }
+  // Administradores explicitamente autorizados no ambiente podem testar sem
+  // compra/trial/verificação de e-mail. A conta ainda precisa estar ativa.
+  // A exceção não cria assinatura nem altera registros de pagamento.
+  if (isAdminEmail(user.email)) {
+    const adminSub = await db.prepare("SELECT admin_block, status FROM subscriptions WHERE user_id = ?").get(user.id) as any;
+    // Respeita bloqueio administrativo e estorno mesmo para a conta de teste.
+    if (!adminSub || (!adminSub.admin_block && adminSub.status !== "estornada")) {
+      await db.prepare("INSERT OR IGNORE INTO stores (user_id, nome) VALUES (?, '')").run(user.id);
+      return { user };
+    }
+  }
   const decisao = await decidirAcesso(user.id);
   if (!decisao.allowed) {
     redirect(res, `/bloqueado?motivo=${decisao.reason}`);
