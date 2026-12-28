@@ -4,7 +4,7 @@ Aplicação Node.js com frontend renderizado no servidor e banco PostgreSQL hosp
 
 ## Executar localmente
 
-Requisitos: Node.js 22.5+ e uma instância PostgreSQL acessível.
+Requisitos: Node.js 22.6+ e uma instância PostgreSQL acessível.
 
 ```bash
 npm install
