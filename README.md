@@ -1,130 +1,53 @@
-# PREÇO CERTO — MVP do Web App
+# PREÇO CERTO — MVP
 
-Backend + frontend server-rendered do MVP, implementando o fluxo:
-**cadastro → compra do Kit → 7 dias de trial → assinatura mensal (Cakto)**.
+Aplicação Node.js com frontend renderizado no servidor e banco PostgreSQL hospedado no Supabase.
 
-## Como rodar
+## Executar localmente
 
+Requisitos: Node.js 22.5+ e uma instância PostgreSQL acessível.
+
+```bash
+npm install
+DATABASE_URL="postgresql://..." npm run dev
 ```
-cd preco-certo-app
-npm run dev
-```
 
-Abre em `http://localhost:3000`. Não há build nem `npm install` — o projeto
-não usa nenhum pacote externo (ver decisão técnica abaixo).
+A variável `DATABASE_URL` deve conter a string PostgreSQL obtida no painel Supabase em **Connect → Session pooler** quando o host tiver apenas IPv4. Use a string completa fornecida pelo painel, substituindo a senha localmente. Nunca publique essa variável no GitHub nem a envie em conversas.
 
-Rodar os testes do motor de cálculo:
+Para um backend persistente, use Session pooler (porta 5432) ou conexão direta se o host suportar IPv6. A conexão é feita pelo backend; nenhuma credencial do banco ou chave privilegiada é enviada ao navegador. O driver mantém um pool pequeno e SSL habilitado.
 
-```
+## Testes
+
+```bash
 npm test
 ```
 
-## Decisão técnica obrigatória (restrição de ambiente, sem custo)
+Os testes usam SQLite temporário isolado somente para execução automatizada. A aplicação em execução normal exige PostgreSQL via `DATABASE_URL`.
 
-O ambiente de desenvolvimento usado para construir este MVP não tem acesso à
-internet, então **não foi possível instalar pacotes npm** (Express, Prisma,
-driver de Postgres, bcrypt, etc.) nem contratar qualquer serviço pago.
+## Configuração do servidor
 
-Pela regra combinada — "escolha a alternativa mais simples, barata e fácil de
-manter" — o MVP foi construído usando **só a biblioteca padrão do Node.js
-22+**, sem nenhuma dependência externa:
+Defina no ambiente do host:
+- `DATABASE_URL`: conexão PostgreSQL do Supabase (segredo).
+- `PRECOCERTO_CAKTO_WEBHOOK_SECRET`: chave secreta do webhook Cakto.
+- `PRECOCERTO_ADMIN_EMAILS`: e-mails autorizados ao painel administrativo, separados por vírgula.
+- `PRECOCERTO_CAKTO_CHECKOUT_URL`: link de checkout da assinatura, quando configurado.
+- `PORT`: fornecida automaticamente pela hospedagem.
 
-| Necessidade | Solução usada (sem custo, sem instalação) |
-|---|---|
-| Servidor HTTP / roteamento | `node:http` + um roteador de ~30 linhas |
-| Banco de dados | `node:sqlite` (nativo do Node 22.5+, arquivo local) |
-| Hash de senha | `node:crypto` (scrypt) |
-| Sessão | token aleatório + cookie `HttpOnly`, hash guardado no banco |
-| Frontend | HTML renderizado no servidor + 1 CSS simples (mobile-first) |
+## Banco de dados
 
-Isso cumpre exatamente o que foi pedido: **funciona agora, em ambiente de
-desenvolvimento, sem contratar nada.** Quando o projeto for para produção,
-a arquitetura aprovada na Etapa 3 (TypeScript, PostgreSQL gerenciado)
-continua sendo o destino — a troca é isolada em `src/db.ts` e não afeta
-nenhuma regra de negócio, porque o motor de cálculo (`src/calc.ts`) e as
-rotas não sabem qual banco está por trás.
+O projeto Supabase `preco-certo` já possui as 10 tabelas da aplicação e Row Level Security habilitado. O backend usa conexão PostgreSQL server-side; não há acesso direto do navegador às tabelas. RLS sem políticas mantém a Data API fechada ao público, enquanto o backend usa a credencial privada guardada no host.
 
-## O que foi implementado (Etapa 6)
+## Funcionalidades existentes
 
-- **Cadastro e login** (item 1): e-mail + senha, verificação de e-mail,
-  recuperação de senha, isolamento de dados por usuário, mobile-first.
-- **Controle de acesso** (item 2): `src/access.ts` implementa a regra única
-  de decisão (trial / trial encerrado / ativa / em atraso / cancelada /
-  expirada / estornada), rodando no backend em toda rota protegida — nunca
-  no frontend. Usuário bloqueado é redirecionado para a tela de bloqueio
-  correta, com os dados preservados.
-- **Onboarding** (item 3): nome da loja, taxas, taxa fixa, margem desejada,
-  margem mínima — uma vez, reaproveitado depois.
-- **Produtos** (item 4): cadastrar, editar, excluir, listar, buscar.
-- **Calculadora principal** (item 5): `src/calc.ts` — mesmas fórmulas da
-  Etapa 1, aritmética 100% em `BigInt` (nunca ponto flutuante), preço
-  recomendado sempre arredondado para cima, com a verificação de retorno
-  (se a margem recalculada ficar abaixo do alvo, soma 1 centavo e confere
-  de novo). 15 testes automatizados (`npm test`), incluindo os valores de
-  referência aprovados nas Etapas 1 e 5.
-- **Simuladores** (item 6): desconto (com desconto máximo) e aumento de
-  custo (3 cenários: manter preço, manter lucro, manter margem).
-- **Dashboard** (item 7): produtos cadastrados, produtos que precisam de
-  atenção, resumo da loja, atalho para a Meta. Sem faturamento nem vendas.
-- **Meta** (item 8): custos fixos + meta de lucro → unidades necessárias
-  por produto (sem mix, conforme decisão já aprovada).
-- **Pagamento/assinatura** (item 9): `POST /webhook/cakto` (`src/billing.ts`)
-  recebe eventos da Cakto, valida o campo `secret` do corpo do webhook
-  contra a Chave Secreta configurada (mecanismo oficial confirmado na
-  documentação da Cakto — não é HMAC nem header HTTP), identifica o
-  usuário pelo e-mail, ativa/renova/cancela/estorna o acesso, e concede o
-  trial de 7 dias a partir da compra aprovada do Kit (uma única vez por
-  e-mail). Idempotente (`UNIQUE(provider, provider_event_id)`). Sem
-  checkout próprio.
-- **Interface** (item 10): mobile-first, 4 áreas (Início, Produtos, Meta,
-  Ajustes), sem framework de frontend.
+- Cadastro, login, verificação de e-mail e redefinição de senha (envio real de e-mail ainda precisa de provedor).
+- Sessões HTTP-only com tokens armazenados em hash.
+- Controle de acesso por trial/assinatura, bloqueios e concessões administrativas.
+- Onboarding, lojas, taxas, produtos, calculadora, simuladores e meta.
+- Webhook Cakto com validação do segredo, idempotência e atualização de acesso.
 
-## Limitações conhecidas (para resolver antes de vender de verdade)
+## Pendências antes de vender
 
-1. **Sem serviço de e-mail contratado.** O link de verificação e o de
-   redefinição de senha são só impressos no console do servidor
-   (`[e-mail simulado] ...`). Sem isso, ninguém recebe o link de verdade.
-   Não contratei nenhum serviço agora porque isso não foi autorizado nesta
-   etapa — é a próxima decisão pendente antes de abrir para usuários reais.
-2. **Webhook da Cakto: mecanismo de autenticação confirmado, mas ainda não
-   testado com evento real do painel.** `src/billing.ts` valida `secret`
-   no corpo do JSON (confirmado na documentação oficial da Cakto). O que
-   falta é testar com um evento de teste real do painel — o payload de
-   `refund`/`chargeback` em particular não tem exemplo documentado. Ver o
-   checklist PENDENTE completo no fim de `src/billing.ts`.
-3. **Checkout da Cakto não configurado.** O botão "Assinar" só aparece
-   quando a variável `PRECOCERTO_CAKTO_CHECKOUT_URL` existir; sem ela, a
-   tela avisa que falta configurar. Não construímos checkout próprio.
-4. **SQLite é para desenvolvimento/teste**, como pedido. Antes de colocar
-   no ar de verdade, decidimos juntos a forma mais simples e barata de
-   hospedar (o que pode incluir voltar para PostgreSQL, conforme a
-   arquitetura já aprovada).
-5. **Sem painel administrativo.** A "regra fundamental" de controle de
-   acesso definida no início do projeto (visão de usuários/assinaturas e
-   bloqueio manual pelo administrador) não foi pedida na lista de itens
-   desta etapa e não foi construída agora, para não ampliar o escopo do
-   MVP. O banco já tem os campos necessários para isso (`admin_block`,
-   `manual_grant_until`) prontos para quando essa tela for construída.
-6. **Sem HTTPS/produção.** Rodando em HTTP puro, local — normal para
-   ambiente de desenvolvimento; TLS é responsabilidade da hospedagem futura.
-
-## Estrutura
-
-```
-preco-certo-app/
-  src/
-    calc.ts       — motor de cálculo (puro, sem banco/rede), Etapa 1
-    access.ts     — regra única de decisão de acesso, Etapa 2
-    db.ts         — schema (node:sqlite), Etapa 3
-    auth.ts       — senha (scrypt) e sessão
-    views.ts      — layout HTML mobile-first
-    server.ts     — rotas (cadastro, produtos, simuladores, meta, webhook)
-    billing.ts    — integração de pagamento (Cakto): normalização de
-                    eventos, verificação de assinatura, idempotência
-  tests/
-    calc.test.ts    — 15 testes, valores de referência das Etapas 1 e 5
-    billing.test.ts — 18 testes com payloads FICTÍCIOS (não são a
-                       integração real, ver aviso no topo do arquivo)
-  public/
-    styles.css
-```
+1. Configurar e testar o serviço de e-mail (verificação e redefinição ainda são simuladas no console).
+2. Configurar `PRECOCERTO_CAKTO_WEBHOOK_SECRET` e cadastrar a URL de produção na Cakto.
+3. Testar eventos reais de compra, renovação, cancelamento, reembolso e chargeback.
+4. Configurar `DATABASE_URL` no host e testar conexão em produção.
+5. Publicar em hospedagem e validar cadastro, login, isolamento entre usuários e pagamentos.
