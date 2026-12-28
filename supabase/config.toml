@@ -1,0 +1,10 @@
+project_id = "zuxnnsxqbcycrespyofw"
+
+[db.migrations]
+enabled = true
+
+[remotes.production]
+project_id = "zuxnnsxqbcycrespyofw"
+
+[remotes.production.db.migrations]
+enabled = true
