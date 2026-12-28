@@ -63,7 +63,7 @@ export function prepararSql(original: string): string {
   const ignorarDuplicados = /^INSERT\s+OR\s+IGNORE\s+INTO/i.test(query);
   if (ignorarDuplicados) query = query.replace(/^INSERT\s+OR\s+IGNORE\s+INTO/i, "INSERT INTO");
   let index = 0;
-  query = query.replace(/\?/g, () => `${++index}`);
+  query = query.replace(/\?/g, () => "$" + (++index));
   if (ignorarDuplicados) query = query.replace(/;?$/, " ON CONFLICT DO NOTHING");
   return query;
 }
