@@ -51,3 +51,26 @@ O projeto Supabase `preco-certo` já possui as 10 tabelas da aplicação e Row L
 3. Testar eventos reais de compra, renovação, cancelamento, reembolso e chargeback.
 4. Configurar `DATABASE_URL` no host e testar conexão em produção.
 5. Publicar em hospedagem e validar cadastro, login, isolamento entre usuários e pagamentos.
+
+## Publicar gratuitamente no Render
+
+O repositório já inclui `render.yaml` para criar o serviço Node.js com:
+- Plano Free (sem cartão obrigatório).
+- Node.js 22.6.
+- Comandos `npm install` e `npm start`.
+- Variáveis secretas solicitadas durante a criação, sem gravá-las no GitHub.
+
+Passos:
+1. Acesse https://render.com e entre com GitHub.
+2. No painel, selecione **New → Blueprint**.
+3. Escolha o repositório `GoldenBox01/preco-certo-app` e a branch `main`.
+4. Confirme o serviço `preco-certo` no plano **Free**.
+5. Preencha as variáveis secretas solicitadas:
+   - `DATABASE_URL`: conexão PostgreSQL do Supabase (Connect → Session pooler, porta 5432).
+   - `PRECOCERTO_CAKTO_WEBHOOK_SECRET`: segredo configurado para o webhook Cakto.
+   - `PRECOCERTO_ADMIN_EMAILS`: e-mail(s) de administrador, separados por vírgula.
+   - `PRECOCERTO_CAKTO_CHECKOUT_URL`: link de checkout da assinatura, se já estiver definido.
+6. Clique em **Apply**. O Render instala as dependências e inicia o servidor.
+7. Quando aparecer a URL `onrender.com`, abra-a e faça o teste de cadastro/login.
+
+**Atenção ao plano Free:** o serviço hiberna após 15 minutos sem tráfego e pode levar cerca de um minuto para acordar. O sistema de arquivos é temporário; por isso, todos os dados do aplicativo devem permanecer no Supabase. O Free serve para validação inicial, não oferece disponibilidade contínua de produção.
