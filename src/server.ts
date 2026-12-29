@@ -361,11 +361,10 @@ route("POST", "/signup", async (req, res) => {
   html(
     res,
     layout(
-      { title: "Confirme seu e-mail" },
-      `<h1>Quase lá</h1>
-      <div class="ok">Enviamos um link de confirmação para <strong>${escapeHtml(email)}</strong>.</div>
-      ${avisoTrial}
-      <p class="muted">Ambiente de desenvolvimento: nenhum serviço de e-mail está configurado ainda. O link de verificação foi impresso no console do servidor.</p>`
+      { title: "Conta criada" },
+      `<h1>Conta criada</h1>
+      <div class="ok">Seu cadastro foi concluído para <strong>${escapeHtml(email)}</strong>. Você já pode entrar no Preço Certo.</div>
+      ${avisoTrial}`
     )
   );
 });
