@@ -46,7 +46,9 @@ export async function decidirAcesso(userId: string, now: number = Date.now()): P
     | undefined;
   if (!user) return { allowed: false, reason: "ACCOUNT_CLOSED" };
   if (user.account_status !== "ativa") return { allowed: false, reason: "ACCOUNT_CLOSED" };
-  if (!user.email_verified) return { allowed: false, reason: "EMAIL_NOT_VERIFIED" };
+  // A confirmação por e-mail não é exigida: o produto ainda não possui
+  // serviço de envio configurado. O acesso continua condicionado à compra,
+  // trial/assinatura e aos bloqueios administrativos abaixo.
 
   const sub = await db.prepare("SELECT * FROM subscriptions WHERE user_id = ?").get(userId) as SubscriptionRow | undefined;
   if (!sub) return { allowed: false, reason: "TRIAL_ENDED" };
